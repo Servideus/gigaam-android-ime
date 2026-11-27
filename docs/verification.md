@@ -220,3 +220,19 @@ The release APK was signed outside Gradle with `apksigner` and the project key: 
 Infinix X6833B, Android 14: `adb install -r` put 0.3.1 over the signed 0.3.0 without uninstalling. The settings screen then showed the microphone, the model and the enabled keyboard as done, so the model and settings survived the update.
 
 Not tested on the signed release itself: dictation and the new keys (they were checked on the debug build of the same code earlier today), Android 8 and other phones.
+
+# Verification: 2026-11-27 (ONNX Runtime 1.32.0)
+
+Change: `onnxruntime-android` 1.22.0 → 1.32.0. The Rust core and the `ort` crate (`2.0.0-rc.10`) did not change.
+
+Where the time goes (1.22.0, Infinix X6833B, test binary of the core, warm runs): the encoder call takes about 97 % of a transcription, the decoder 3 %, mel features under 1 %. A 9.8 s clip took 1.45 s, a 30 s clip 4.6 s, the 100 s clip 15.3 s.
+
+Speed, old and new library run in turn on the same clips with the same test binary (best warm total): 9.8 s clip 1.40 → 1.31 s, 30 s clip 4.50 → 4.10 s, 100 s clip 15.6 → 13.5 s. So 7 to 13 % faster. The decoder part got slower (about 45 → 65 ms on the short clip). The arm64 library grew from 18 MB to 36 MB.
+
+Build: `scripts/verify-build.ps1` passed, lint 0 errors, 57 warnings. `scripts/phone-check.ps1 -Eval`: debug app installed, Rust unit tests 9 of 9 passed on the phone, every eval clip gave the same text as on 2026-11-20 (WER 4.3 %).
+
+The `long` row of that eval run shows 20.8 s: the phone was hot (battery 40 °C) at the end of the run. A separate run right after gave 13.5 s.
+
+`scripts/phone-check.ps1 -SkipBuild -Dictation`: the debug keyboard put the TTS phrase into Chrome 1.4 s after stop (`postStopMs=890`, `ort_run_ms=699`). The previous keyboard was restored and the test tabs closed.
+
+Not tested: the release build on a phone, real voices, other phones.
