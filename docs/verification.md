@@ -236,3 +236,17 @@ The `long` row of that eval run shows 20.8 s: the phone was hot (battery 40 °C)
 `scripts/phone-check.ps1 -SkipBuild -Dictation`: the debug keyboard put the TTS phrase into Chrome 1.4 s after stop (`postStopMs=890`, `ort_run_ms=699`). The previous keyboard was restored and the test tabs closed.
 
 Not tested: the release build on a phone, real voices, other phones.
+
+# Verification: 2026-12-10 (spaces before signs)
+
+The decoder dropped every space before a character that is not a letter or digit, so dictation gave
+«стоит$50», «обед— 20€», «Москва— столица». The model marks these spaces itself (`▁—`, `▁«`, `▁₽`,
+or a lone `▁` before `$` and `€`). The decoder now drops a space only before closing punctuation
+(`. , ? ! : ; … » % °`) and keeps the model's space before other signs.
+
+Rust unit tests on the PC (`cargo test --locked --lib`, MSVC): 10 passed, 1 ignored, including the
+new `decoder_keeps_the_models_space_before_signs`. The arm64 library (cargo-ndk, NDK 28.0.13004108)
+went into a HeliBoard GigaAM debug build; on the Infinix X6833B it typed «Билет стоит $50, а обед —
+20 €.» and «Москва — столица России. Утро — лучшее время для работы.» (TTS from the PC speakers).
+
+Not tested: this repository's own keyboard on the phone, the eval run (WER ignores punctuation).

@@ -39,8 +39,9 @@ const MEL_MAX_CLAMP: f32 = 1e9;
 /// were no faster; see docs/verification.md.
 const ENCODER_THREADS: usize = 6;
 
+/// A space before closing punctuation (group 1), or any other run of spaces.
 static DECODE_SPACE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A\s|\s\B|(\s)\b").expect("valid decode spacing regex"));
+    LazyLock::new(|| Regex::new(r"\s+([.,!?:;…»%°])|\s+").expect("valid decode spacing regex"));
 
 #[derive(Debug, Clone, Default)]
 pub struct NativeTranscriptionTimings {
@@ -545,14 +546,11 @@ fn decode_token_ids_to_text(token_ids: &[usize], vocab: &[String]) -> String {
         .filter_map(|&id| vocab.get(id).map(String::as_str))
         .collect();
 
-    // Drop leading spaces and spaces before non-word characters; keep one space before words.
+    // Spaces come from the model's ▁ marks. Drop them at the ends and before closing punctuation;
+    // keep one before words and before signs the model spaces: — « $ € ₽ + & (`▁—`, `▁«`, `▁₽`).
     DECODE_SPACE_RE
-        .replace_all(&concatenated, |captures: &regex::Captures<'_>| {
-            if captures.get(1).is_some() {
-                " "
-            } else {
-                ""
-            }
+        .replace_all(concatenated.trim(), |captures: &regex::Captures<'_>| {
+            captures.get(1).map_or(" ", |closer| closer.as_str()).to_owned()
         })
         .into_owned()
 }
@@ -749,6 +747,17 @@ mod tests {
             .map(|token| token.to_string())
             .collect();
         assert_eq!(decode_token_ids_to_text(&[0, 1, 2, 3, 4], &vocab), "привет, мир.");
+    }
+
+    #[test]
+    fn decoder_keeps_the_models_space_before_signs() {
+        let vocab: Vec<String> = [" москва", " —", " столица", " ", "$", "50", " «", "да", "»", " ."]
+            .iter()
+            .map(|token| token.to_string())
+            .collect();
+        assert_eq!(decode_token_ids_to_text(&[0, 1, 2], &vocab), "москва — столица");
+        assert_eq!(decode_token_ids_to_text(&[2, 3, 4, 5, 9], &vocab), "столица $50.");
+        assert_eq!(decode_token_ids_to_text(&[0, 6, 7, 8], &vocab), "москва «да»");
     }
 
     #[test]
