@@ -50,6 +50,7 @@
     <string name="ime_status_model_missing">Нет модели. Настроить ›</string>
     <string name="ime_status_native_unavailable">Ошибка ядра. Подробнее ›</string>
     <string name="ime_status_empty_audio">Аудио не записано</string>
+    <string name="ime_status_end_failed">Конец записи не распознан: %1$s</string>
     <string name="ime_status_ready">Готово</string>
 
     <string name="status_native_error">Нативное ядро: %1$s</string>

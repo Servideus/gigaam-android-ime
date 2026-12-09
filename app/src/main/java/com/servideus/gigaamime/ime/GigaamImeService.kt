@@ -348,8 +348,8 @@ class GigaamImeService : InputMethodService() {
 
     /**
      * While [capture] is the active recording, transcribes each piece as soon as its end is
-     * settled, so that after stop only the rest is left. Stops at the first failure; the whole
-     * recording is then transcribed after stop as before.
+     * settled, so that after stop only the rest is left. Stops at the first failure; the audio
+     * after the last recognized piece is then transcribed after stop.
      */
     private suspend fun transcribeWhileRecording(capture: AudioCapture, pieces: LivePieces) {
         while (audioCapture === capture) {
@@ -365,11 +365,8 @@ class GigaamImeService : InputMethodService() {
                     }
                 }
             }
-            val (end, text) = result.getOrElse { pieces.failed = true; return } ?: continue
-            if (text.startsWith(GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX)) {
-                pieces.failed = true
-                return
-            }
+            val (end, text) = result.getOrElse { return } ?: continue
+            if (text.startsWith(GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX)) return
             if (text.isNotBlank()) pieces.texts += text
             pieces.samples += end
         }
@@ -395,21 +392,20 @@ class GigaamImeService : InputMethodService() {
             transcribing = false
             updateButtons()
 
-            result.onSuccess { text ->
-                when {
-                    text.startsWith(GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX) -> setStatus(
-                        getString(
-                            R.string.status_error,
-                            text.removePrefix(GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX).trim(),
-                        ),
-                    )
-                    text.isBlank() -> setStatus(getString(R.string.ime_status_empty_audio))
-                    else -> {
-                        val output = if (selectionStore.getAppendTrailingSpace()) "$text " else text
-                        currentInputConnection?.commitText(output, 1)
-                        setStatus(getString(R.string.ime_status_ready))
-                    }
+            result.onSuccess { (text, error) ->
+                // Text recognized before a failed end is typed too, not lost with it.
+                if (text.isNotBlank()) {
+                    val output = if (selectionStore.getAppendTrailingSpace()) "$text " else text
+                    currentInputConnection?.commitText(output, 1)
                 }
+                setStatus(
+                    when {
+                        error != null && text.isNotBlank() -> getString(R.string.ime_status_end_failed, error)
+                        error != null -> getString(R.string.status_error, error)
+                        text.isBlank() -> getString(R.string.ime_status_empty_audio)
+                        else -> getString(R.string.ime_status_ready)
+                    },
+                )
             }.onFailure { error ->
                 setStatus(getString(R.string.status_error, error.message ?: "transcription failed"))
             }
@@ -430,27 +426,30 @@ class GigaamImeService : InputMethodService() {
     }
 
     /**
-     * Returns recognized text, a [GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX] message, or "" for no
-     * audio. Pieces already transcribed while recording are reused; only the rest is transcribed.
+     * Returns the recognized text ("" for no audio). Pieces already transcribed while recording are
+     * kept; only the rest is transcribed, and if it fails, [Transcript.error] says why.
      */
-    private suspend fun transcribe(capture: AudioCapture, pieces: LivePieces?): String {
+    private suspend fun transcribe(capture: AudioCapture, pieces: LivePieces?): Transcript {
         val pcm16 = withContext(Dispatchers.IO) { capture.stop() }
         // Ends the loop's wait at once; a piece in flight still finishes and is kept.
         pieces?.job?.cancelAndJoin()
         if (pcm16.isEmpty()) {
-            return ""
+            return Transcript("")
         }
-        val done = pieces?.takeUnless { it.failed }
-        val rest = pcm16.copyOfRange(done?.samples ?: 0, pcm16.size)
+        val doneTexts = pieces?.texts.orEmpty()
+        val rest = pcm16.copyOfRange(pieces?.samples ?: 0, pcm16.size)
         val restText = if (rest.isEmpty()) {
             ""
         } else {
             runNativeCall { transcribeNative(rest, capture.sampleRate) }
         }
         if (restText.startsWith(GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX)) {
-            return restText
+            return Transcript(
+                joinPieces(doneTexts),
+                restText.removePrefix(GigaamNativeBridge.TRANSCRIBE_ERROR_PREFIX).trim(),
+            )
         }
-        return joinPieces(done?.texts.orEmpty() + restText)
+        return Transcript(joinPieces(doneTexts + restText))
     }
 
     /**
@@ -567,9 +566,11 @@ class GigaamImeService : InputMethodService() {
     private class LivePieces {
         val texts = mutableListOf<String>()
         var samples = 0
-        var failed = false
         var job: Job? = null
     }
+
+    /** Recognized text; [error] is set when (the end of) the recording could not be transcribed. */
+    private data class Transcript(val text: String, val error: String? = null)
 
     private companion object {
         const val TAG = "GigaamImeService"
